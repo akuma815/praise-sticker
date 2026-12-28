@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>반짝반짝 칭찬 스티커판</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="theme-boy">
+  <!-- 배경 장식 구름/별 -->
+  <div class="bg-decorations" aria-hidden="true">
+    <div class="bg-blob blob-1"></div>
+    <div class="bg-blob blob-2"></div>
+    <div class="bg-blob blob-3"></div>
+  </div>
+
+  <!-- 화려한 파티클/폭죽 전용 캔버스 -->
+  <canvas id="fx-canvas" class="fx-canvas" aria-hidden="true"></canvas>
+
+  <!-- 날아가는 스티커 애니메이션 레이어 -->
+  <div id="flying-layer" class="flying-layer" aria-hidden="true"></div>
+
+  <div class="app-container">
+    <!-- 헤더: 타이틀 + 사운드/부모님모드 -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-icon" id="brand-icon">🌟</span>
+        <div>
+          <h1 class="app-title">반짝반짝 칭찬 스티커</h1>
+          <p class="app-subtitle">매일매일 칭찬을 모아 7일 선물을 받아보세요!</p>
+        </div>
+      </div>
+      <div class="header-controls">
+        <button id="sound-toggle" class="icon-pill" title="효과음 켜기/끄기" aria-pressed="true">
+          <span class="pill-icon">🔊</span>
+          <span class="pill-label">소리 켜짐</span>
+        </button>
+        <label class="toggle-pill" title="켜면 하루 1회 제한 없이 여러 개를 바로 붙여볼 수 있어요">
+          <input type="checkbox" id="parent-mode-toggle" />
+          <span class="toggle-slider"></span>
+          <span class="pill-label">제한 해제(테스트)</span>
+        </label>
+      </div>
+    </header>
+
+    <!-- 아이 프로필 선택 바 -->
+    <section class="profile-bar" aria-label="아이 선택">
+      <div id="child-tabs" class="child-tabs"></div>
+      <button id="add-child-btn" class="add-child-btn">
+        <span>＋</span> 아이 추가
+      </button>
+    </section>
+
+    <!-- 메인 보드 영역 -->
+    <main class="board-card" id="board-card">
+      <!-- 현재 선택된 아이 정보 & 선물 목표 -->
+      <div class="child-banner">
+        <div class="child-identity">
+          <div class="child-avatar" id="child-avatar">🦖</div>
+          <div class="child-meta">
+            <div class="child-name-row">
+              <h2 id="child-name">민준</h2>
+              <span class="gender-badge" id="child-gender-badge">남자아이</span>
+              <span class="trophy-count" id="child-trophy-count" title="지금까지 받은 선물 횟수">🏆 0회 달성</span>
+            </div>
+            <div class="goal-row">
+              <span class="goal-label">🎁 이번 주 선물:</span>
+              <strong id="child-gift">멋진 레고 세트</strong>
+            </div>
+          </div>
+        </div>
+        <div class="child-actions">
+          <button id="edit-child-btn" class="btn-soft" title="아이 정보 및 선물 수정">✏️ 수정</button>
+          <button id="undo-sticker-btn" class="btn-soft" title="마지막 스티커 취소">↩️ 되돌리기</button>
+        </div>
+      </div>
+
+      <!-- 진행률 바 -->
+      <div class="progress-section">
+        <div class="progress-text">
+          <span id="progress-status">일주일 선물까지 <strong>7개</strong> 남았어요!</span>
+          <span class="progress-fraction" id="progress-fraction">0 / 7</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progress-fill" style="width: 0%;">
+            <span class="progress-sparkle">✨</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 7일 칭찬 스티커 보드 -->
+      <div class="sticker-board" id="sticker-board" role="list" aria-label="일주일 칭찬 스티커판">
+        <!-- JS에서 7개 슬롯 렌더링 -->
+      </div>
+
+      <!-- 오늘의 칭찬 액션 영역 -->
+      <div class="praise-action-area">
+        <div class="praise-input-row">
+          <input
+            type="text"
+            id="praise-note-input"
+            class="praise-input"
+            placeholder="오늘 어떤 멋진 일을 했나요? (예: 밥을 골고루 다 먹었어요!)"
+            maxlength="40"
+          />
+          <div class="quick-notes" id="quick-notes">
+            <!-- JS에서 빠른 칭찬 문구 버튼 렌더링 -->
+          </div>
+        </div>
+
+        <div class="stamp-cta-wrap">
+          <button id="stamp-btn" class="stamp-btn">
+            <span class="stamp-btn-shine"></span>
+            <span class="stamp-btn-icon" id="stamp-btn-icon">⭐</span>
+            <span class="stamp-btn-text" id="stamp-btn-text">오늘의 칭찬 스티커 붙이기!</span>
+          </button>
+          <p class="today-hint" id="today-hint">하루에 한 번, 멋진 칭찬 스티커를 붙여주세요.</p>
+        </div>
+      </div>
+    </main>
+
+    <!-- 칭찬 기록 & 명예의 전당 -->
+    <section class="history-grid">
+      <div class="history-card">
+        <div class="history-header">
+          <h3>📝 이번 주 칭찬 일기</h3>
+        </div>
+        <ul id="weekly-log-list" class="log-list">
+          <li class="empty-log">아직 붙인 스티커가 없어요. 첫 번째 칭찬을 시작해보세요!</li>
+        </ul>
+      </div>
+
+      <div class="history-card">
+        <div class="history-header">
+          <h3>🏆 선물 받은 기록</h3>
+          <button id="reset-history-btn" class="btn-reset-sm" title="선물 받은 달성 기록을 모두 초기화합니다">
+            🗑️ 초기화
+          </button>
+        </div>
+        <ul id="completed-history-list" class="log-list">
+          <li class="empty-log">7일 스티커를 모두 모으면 여기에 트로피가 쌓여요!</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <!-- 아이 추가 / 수정 모달 -->
+  <div id="child-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="child-modal-title">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="child-modal-title">새 아이 추가하기</h3>
+        <button class="modal-close" id="close-child-modal" aria-label="닫기">✕</button>
+      </div>
+      <form id="child-form" class="modal-form">
+        <input type="hidden" id="form-child-id" />
+        <div class="form-group">
+          <label for="form-child-name">아이 이름</label>
+          <input type="text" id="form-child-name" required maxlength="12" placeholder="예: 지우, 하준" />
+        </div>
+
+        <div class="form-group">
+          <label>성별 (스티커와 테마가 달라져요!)</label>
+          <div class="gender-picker">
+            <label class="gender-option boy-opt">
+              <input type="radio" name="gender" value="boy" checked />
+              <div class="gender-card">
+                <span class="gender-emoji">🏎️🚒</span>
+                <span class="gender-title">남자아이</span>
+                <span class="gender-desc">자동차 테마 · 레이싱카·소방차</span>
+              </div>
+            </label>
+            <label class="gender-option girl-opt">
+              <input type="radio" name="gender" value="girl" />
+              <div class="gender-card">
+                <span class="gender-emoji">💖🎀</span>
+                <span class="gender-title">여자아이</span>
+                <span class="gender-desc">티니핑 테마 · 하츄핑 스티커</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="form-child-gift">일주일 달성 선물</label>
+          <input type="text" id="form-child-gift" required maxlength="30" placeholder="예: 아이스크림 사 먹기, 레고 선물" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="delete-child-btn" class="btn-danger hidden">삭제하기</button>
+          <div class="modal-footer-right">
+            <button type="button" id="cancel-child-modal" class="btn-soft">취소</button>
+            <button type="submit" class="btn-primary">저장하기</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 일주일 달성 축하 모달 -->
+  <div id="celebration-modal" class="modal-backdrop celebration-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="celebration-title">
+    <div class="celebration-box">
+      <div class="sunburst" aria-hidden="true"></div>
+      <div class="celebration-content">
+        <div class="gift-box-stage" id="gift-box-stage">
+          <div class="gift-box">
+            <div class="gift-lid">
+              <div class="gift-bow"></div>
+            </div>
+            <div class="gift-body">
+              <div class="gift-ribbon-v"></div>
+              <div class="gift-ribbon-h"></div>
+            </div>
+            <div class="gift-glow"></div>
+          </div>
+        </div>
+
+        <span class="celebration-badge">🎉 7일 칭찬 미션 대성공! 🎉</span>
+        <h2 id="celebration-title" class="celebration-title">민준이 최고예요!</h2>
+        <p class="celebration-desc" id="celebration-desc">
+          일주일 동안 반짝반짝 칭찬 스티커 7개를 모두 모았어요!
+        </p>
+
+        <div class="reward-ticket">
+          <span class="reward-ticket-label">🎁 약속한 일주일 선물 🎁</span>
+          <strong class="reward-ticket-gift" id="celebration-gift">멋진 레고 세트</strong>
+        </div>
+
+        <div class="celebration-actions">
+          <button id="replay-fireworks-btn" class="btn-soft-light">🎆 폭죽 한 번 더!</button>
+          <button id="claim-reward-btn" class="btn-celebration">🎁 선물 받고 새 일주일 시작!</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="stickers.js"></script>
+  <script src="effects.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
