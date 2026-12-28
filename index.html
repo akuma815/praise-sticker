@@ -34,11 +34,15 @@
         </div>
       </div>
       <div class="header-controls">
+        <button id="sync-status-btn" class="icon-pill sync-pill" title="클라우드 동기화 설정 및 상태">
+          <span class="sync-dot" id="sync-dot"></span>
+          <span class="pill-label" id="sync-label">클라우드 연결 중...</span>
+        </button>
         <button id="sound-toggle" class="icon-pill" title="효과음 켜기/끄기" aria-pressed="true">
           <span class="pill-icon">🔊</span>
           <span class="pill-label">소리 켜짐</span>
         </button>
-        <label class="toggle-pill" title="켜면 하루 1회 제한 없이 여러 개를 바로 붙여볼 수 있어요">
+        <label class="toggle-pill" title="켜면 하루 1장 제한 없이 바로 붙여볼 수 있어요">
           <input type="checkbox" id="parent-mode-toggle" />
           <span class="toggle-slider"></span>
           <span class="pill-label">제한 해제(테스트)</span>
@@ -73,6 +77,7 @@
           </div>
         </div>
         <div class="child-actions">
+          <button id="open-dex-btn" class="btn-soft" title="지금까지 모은 100종 스티커 도감 보기">📖 도감 <span id="dex-progress-badge">0/100</span></button>
           <button id="edit-child-btn" class="btn-soft" title="아이 정보 및 선물 수정">✏️ 수정</button>
           <button id="undo-sticker-btn" class="btn-soft" title="마지막 스티커 취소">↩️ 되돌리기</button>
         </div>
@@ -117,7 +122,7 @@
             <span class="stamp-btn-icon" id="stamp-btn-icon">⭐</span>
             <span class="stamp-btn-text" id="stamp-btn-text">오늘의 칭찬 스티커 붙이기!</span>
           </button>
-          <p class="today-hint" id="today-hint">하루에 한 번, 멋진 칭찬 스티커를 붙여주세요.</p>
+          <p class="today-hint" id="today-hint">하루에 1장, 오늘의 멋진 칭찬 스티커를 붙여주세요!</p>
         </div>
       </div>
     </main>
@@ -199,25 +204,65 @@
     </div>
   </div>
 
+  <!-- 클라우드 동기화 설정 모달 -->
+  <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="sync-modal-title">☁️ 다른 기기와 자동 동기화</h3>
+        <button class="modal-close" id="close-sync-modal" aria-label="닫기">✕</button>
+      </div>
+      <form id="sync-form" class="modal-form">
+        <p class="sync-help-text">
+          같은 <strong>가족 코드</strong>를 입력한 스마트폰·태블릿·PC에서는 칭찬 스티커와 도감이 자동으로 공유됩니다.
+        </p>
+        <div class="form-group">
+          <label for="form-family-code">우리 가족 코드 (영문/숫자/한글)</label>
+          <input type="text" id="form-family-code" required maxlength="24" placeholder="예: my-family, minjun-seoyeon" />
+        </div>
+        <div class="sync-meta-box" id="sync-meta-info">상태: 연결 준비 중...</div>
+        <div class="modal-footer">
+          <button type="button" id="force-pull-btn" class="btn-soft">🔄 지금 불러오기</button>
+          <div class="modal-footer-right">
+            <button type="button" id="cancel-sync-modal" class="btn-soft">닫기</button>
+            <button type="submit" class="btn-primary">코드 적용</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 스티커 100종 도감 모달 -->
+  <div id="dex-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dex-modal-title">
+    <div class="modal-box dex-modal-box">
+      <div class="modal-header">
+        <div>
+          <h3 id="dex-modal-title">📖 반짝반짝 스티커 도감</h3>
+          <p id="dex-modal-subtitle" class="dex-subtitle">총 100종 중 0종을 모았어요!</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button id="reset-dex-btn" class="btn-reset-sm" title="수집한 도감 기록을 모두 초기화합니다">🗑️ 도감 초기화</button>
+          <button class="modal-close" id="close-dex-modal" aria-label="닫기">✕</button>
+        </div>
+      </div>
+      <div id="dex-grid" class="dex-grid"></div>
+    </div>
+  </div>
+
   <!-- 일주일 달성 축하 모달 -->
   <div id="celebration-modal" class="modal-backdrop celebration-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="celebration-title">
     <div class="celebration-box">
       <div class="sunburst" aria-hidden="true"></div>
       <div class="celebration-content">
-        <div class="gift-box-stage" id="gift-box-stage">
-          <div class="gift-box">
-            <div class="gift-lid">
-              <div class="gift-bow"></div>
-            </div>
-            <div class="gift-body">
-              <div class="gift-ribbon-v"></div>
-              <div class="gift-ribbon-h"></div>
-            </div>
-            <div class="gift-glow"></div>
-          </div>
+        <!-- 실시간 움직이는 축하 애니메이션 무대 -->
+        <div class="celebration-scene" id="celebration-scene" aria-hidden="true">
+          <div class="scene-bg-rays"></div>
+          <div class="scene-track" id="scene-track"></div>
+          <div class="scene-actor" id="scene-actor">🏎️</div>
+          <div class="scene-sparkles" id="scene-sparkles">✨ ⭐ 💫</div>
         </div>
 
-        <span class="celebration-badge">🎉 7일 칭찬 미션 대성공! 🎉</span>
+        <span class="celebration-badge" id="celebration-badge">🎉 7일 칭찬 미션 대성공! 🎉</span>
+        <p class="celebration-show-name" id="celebration-show-name">체커기 그랑프리 골인!</p>
         <h2 id="celebration-title" class="celebration-title">민준이 최고예요!</h2>
         <p class="celebration-desc" id="celebration-desc">
           일주일 동안 반짝반짝 칭찬 스티커 7개를 모두 모았어요!
@@ -229,7 +274,7 @@
         </div>
 
         <div class="celebration-actions">
-          <button id="replay-fireworks-btn" class="btn-soft-light">🎆 폭죽 한 번 더!</button>
+          <button id="replay-fireworks-btn" class="btn-soft-light">🎆 다른 축하 쇼 랜덤 보기!</button>
           <button id="claim-reward-btn" class="btn-celebration">🎁 선물 받고 새 일주일 시작!</button>
         </div>
       </div>
