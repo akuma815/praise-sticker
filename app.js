@@ -47,7 +47,6 @@ class PraiseApp {
 
     this.cacheDom();
     this.bindEvents();
-    this.renderQuickNotes();
     this.render();
     this.initCloudSync();
   }
@@ -397,9 +396,10 @@ class PraiseApp {
     });
   }
 
-  renderQuickNotes() {
+  renderQuickNotes(gender = 'boy') {
+    const notes = QUICK_PRAISE_NOTES[gender] || QUICK_PRAISE_NOTES.boy;
     this.el.quickNotes.innerHTML = '';
-    QUICK_PRAISE_NOTES.forEach((note) => {
+    notes.forEach((note) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'quick-note-chip';
@@ -419,6 +419,7 @@ class PraiseApp {
     this.renderChildBanner(child);
     this.renderProgress(child);
     this.renderBoard();
+    this.renderQuickNotes(child.gender);
     this.renderActionState();
     this.renderHistory(child);
   }
