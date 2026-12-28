@@ -1,6 +1,10 @@
 // 반짝반짝 칭찬 스티커 앱 메인 로직
 
 const STORAGE_KEY = 'praise_sticker_app_v1';
+const FAMILY_CODE_KEY = 'praise_sticker_family_code_v1';
+const FIREBASE_DB_URL = 'https://cheermychild-default-rtdb.asia-southeast1.firebasedatabase.app';
+const DEFAULT_FAMILY_CODE = 'my-family';
+const DAILY_MAX_STICKERS = 1;
 
 const DEFAULT_STATE = {
   selectedChildId: 'child-1',
@@ -13,6 +17,8 @@ const DEFAULT_STATE = {
       gender: 'boy',
       gift: '멋진 자동차 장난감 세트',
       stickers: [], // { dayIndex, stickerId, date, note }
+      collectedIds: [], // 지금까지 모아본 스티커 ID 목록 (도감용)
+      dailyCounts: {}, // { 'YYYY-MM-DD': count } 하루 최대 5장 제한 추적
       completedWeeks: [] // { completedAt, gift }
     },
     {
@@ -21,6 +27,8 @@ const DEFAULT_STATE = {
       gender: 'girl',
       gift: '티니핑 하츄핑 하우스',
       stickers: [],
+      collectedIds: [],
+      dailyCounts: {},
       completedWeeks: []
     }
   ]
@@ -29,7 +37,10 @@ const DEFAULT_STATE = {
 class PraiseApp {
   constructor() {
     this.state = this.loadState();
+    this.familyCode = this.loadFamilyCode();
     this.isAnimating = false;
+    this.lastCelebrationId = null;
+    this.syncTimer = null;
     this.sound = new SoundEngine();
     this.sound.enabled = this.state.soundEnabled;
     this.fx = new EffectsEngine(document.getElementById('fx-canvas'));
@@ -38,12 +49,15 @@ class PraiseApp {
     this.bindEvents();
     this.renderQuickNotes();
     this.render();
+    this.initCloudSync();
   }
 
   cacheDom() {
     this.el = {
       body: document.body,
       brandIcon: document.getElementById('brand-icon'),
+      syncStatusBtn: document.getElementById('sync-status-btn'),
+      syncLabel: document.getElementById('sync-label'),
       soundToggle: document.getElementById('sound-toggle'),
       parentModeToggle: document.getElementById('parent-mode-toggle'),
       childTabs: document.getElementById('child-tabs'),
@@ -53,6 +67,8 @@ class PraiseApp {
       childGenderBadge: document.getElementById('child-gender-badge'),
       childTrophyCount: document.getElementById('child-trophy-count'),
       childGift: document.getElementById('child-gift'),
+      openDexBtn: document.getElementById('open-dex-btn'),
+      dexProgressBadge: document.getElementById('dex-progress-badge'),
       editChildBtn: document.getElementById('edit-child-btn'),
       undoStickerBtn: document.getElementById('undo-sticker-btn'),
       progressStatus: document.getElementById('progress-status'),
@@ -81,8 +97,30 @@ class PraiseApp {
       formChildGift: document.getElementById('form-child-gift'),
       deleteChildBtn: document.getElementById('delete-child-btn'),
 
+      // 도감 모달
+      dexModal: document.getElementById('dex-modal'),
+      dexModalTitle: document.getElementById('dex-modal-title'),
+      dexModalSubtitle: document.getElementById('dex-modal-subtitle'),
+      resetDexBtn: document.getElementById('reset-dex-btn'),
+      closeDexModal: document.getElementById('close-dex-modal'),
+      dexGrid: document.getElementById('dex-grid'),
+
+      // 동기화 모달
+      syncModal: document.getElementById('sync-modal'),
+      closeSyncModal: document.getElementById('close-sync-modal'),
+      cancelSyncModal: document.getElementById('cancel-sync-modal'),
+      syncForm: document.getElementById('sync-form'),
+      formFamilyCode: document.getElementById('form-family-code'),
+      syncMetaInfo: document.getElementById('sync-meta-info'),
+      forcePullBtn: document.getElementById('force-pull-btn'),
+
       // 축하 모달
       celebrationModal: document.getElementById('celebration-modal'),
+      celebrationScene: document.getElementById('celebration-scene'),
+      sceneActor: document.getElementById('scene-actor'),
+      sceneSparkles: document.getElementById('scene-sparkles'),
+      celebrationBadge: document.getElementById('celebration-badge'),
+      celebrationShowName: document.getElementById('celebration-show-name'),
       celebrationTitle: document.getElementById('celebration-title'),
       celebrationDesc: document.getElementById('celebration-desc'),
       celebrationGift: document.getElementById('celebration-gift'),
@@ -91,22 +129,124 @@ class PraiseApp {
     };
   }
 
+  normalizeState(parsed) {
+    if (!parsed || !Array.isArray(parsed.children) || parsed.children.length === 0) {
+      return structuredClone(DEFAULT_STATE);
+    }
+    parsed.children.forEach((c) => {
+      if (!Array.isArray(c.stickers)) c.stickers = [];
+      if (!Array.isArray(c.completedWeeks)) c.completedWeeks = [];
+      if (!Array.isArray(c.collectedIds)) {
+        c.collectedIds = c.stickers.map((s) => s.stickerId);
+      }
+      if (!c.dailyCounts || typeof c.dailyCounts !== 'object') {
+        c.dailyCounts = {};
+        c.stickers.forEach((s) => {
+          if (s.date) c.dailyCounts[s.date] = (c.dailyCounts[s.date] || 0) + 1;
+        });
+      }
+    });
+    return parsed;
+  }
+
   loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return structuredClone(DEFAULT_STATE);
-      const parsed = JSON.parse(raw);
-      if (!parsed.children || parsed.children.length === 0) {
-        return structuredClone(DEFAULT_STATE);
-      }
-      return parsed;
+      return this.normalizeState(JSON.parse(raw));
     } catch {
       return structuredClone(DEFAULT_STATE);
     }
   }
 
+  sanitizeFamilyCode(code) {
+    const cleaned = String(code || '')
+      .trim()
+      .replace(/[.#$\[\]\/\\]/g, '-');
+    return cleaned || DEFAULT_FAMILY_CODE;
+  }
+
+  loadFamilyCode() {
+    try {
+      const saved = localStorage.getItem(FAMILY_CODE_KEY);
+      return this.sanitizeFamilyCode(saved || DEFAULT_FAMILY_CODE);
+    } catch {
+      return DEFAULT_FAMILY_CODE;
+    }
+  }
+
+  getCloudEndpoint() {
+    return `${FIREBASE_DB_URL}/families/${encodeURIComponent(this.familyCode)}.json`;
+  }
+
+  setSyncUi(status, text) {
+    this.el.syncStatusBtn.classList.remove('is-synced', 'is-syncing', 'is-error');
+    if (status) this.el.syncStatusBtn.classList.add(status);
+    this.el.syncLabel.textContent = text;
+    if (this.el.syncMetaInfo) {
+      this.el.syncMetaInfo.textContent = `가족 코드: ${this.familyCode} · ${text}`;
+    }
+  }
+
+  async initCloudSync() {
+    await this.pullFromCloud(true);
+    // 다른 기기에서 변경했을 때 화면으로 돌아오면 자동 갱신
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        this.pullFromCloud(false);
+      }
+    });
+  }
+
+  async pullFromCloud(uploadIfEmpty = false) {
+    this.setSyncUi('is-syncing', '동기화 중...');
+    try {
+      const res = await fetch(this.getCloudEndpoint(), { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const cloudData = await res.json();
+
+      if (cloudData && Array.isArray(cloudData.children) && cloudData.children.length > 0) {
+        const cloudUpdated = Number(cloudData.updatedAt || 0);
+        const localUpdated = Number(this.state.updatedAt || 0);
+        if (cloudUpdated >= localUpdated || !localUpdated) {
+          this.state = this.normalizeState(cloudData);
+          this.sound.enabled = this.state.soundEnabled !== false;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+          this.render();
+        }
+      } else if (uploadIfEmpty) {
+        await this.pushToCloud();
+      }
+      this.setSyncUi('is-synced', '클라우드 동기화됨');
+    } catch (err) {
+      console.warn('Cloud sync pull failed:', err);
+      this.setSyncUi('is-error', '오프라인(로컬 저장)');
+    }
+  }
+
+  async pushToCloud() {
+    this.setSyncUi('is-syncing', '저장 중...');
+    try {
+      const res = await fetch(this.getCloudEndpoint(), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(this.state)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      this.setSyncUi('is-synced', '클라우드 동기화됨');
+    } catch (err) {
+      console.warn('Cloud sync push failed:', err);
+      this.setSyncUi('is-error', '저장 실패(로컬 유지)');
+    }
+  }
+
   saveState() {
+    this.state.updatedAt = Date.now();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      this.pushToCloud();
+    }, 250);
   }
 
   getTodayStr() {
@@ -132,19 +272,46 @@ class PraiseApp {
     return child;
   }
 
-  hasStampedToday(child) {
+  getTodayStampCount(child) {
     const today = this.getTodayStr();
-    return child.stickers.some((s) => s.date === today);
+    const recorded = (child.dailyCounts && child.dailyCounts[today]) || 0;
+    const onBoard = child.stickers.filter((s) => s.date === today).length;
+    return Math.max(recorded, onBoard);
   }
 
   canStamp(child) {
     if (this.isAnimating) return false;
     if (child.stickers.length >= 7) return false;
-    if (!this.state.parentMode && this.hasStampedToday(child)) return false;
+    if (!this.state.parentMode && this.getTodayStampCount(child) >= DAILY_MAX_STICKERS) return false;
     return true;
   }
 
   bindEvents() {
+    // 클라우드 동기화 모달
+    this.el.syncStatusBtn.addEventListener('click', () => {
+      this.el.formFamilyCode.value = this.familyCode;
+      this.el.syncMetaInfo.textContent = `현재 가족 코드: ${this.familyCode} · ${this.el.syncLabel.textContent}`;
+      this.el.syncModal.classList.remove('hidden');
+    });
+    this.el.closeSyncModal.addEventListener('click', () => this.el.syncModal.classList.add('hidden'));
+    this.el.cancelSyncModal.addEventListener('click', () => this.el.syncModal.classList.add('hidden'));
+    this.el.syncModal.addEventListener('click', (e) => {
+      if (e.target === this.el.syncModal) this.el.syncModal.classList.add('hidden');
+    });
+    this.el.forcePullBtn.addEventListener('click', async () => {
+      this.state.updatedAt = 0; // 클라우드 데이터로 강제 덮어쓰기 허용
+      await this.pullFromCloud(false);
+    });
+    this.el.syncForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nextCode = this.sanitizeFamilyCode(this.el.formFamilyCode.value);
+      this.familyCode = nextCode;
+      localStorage.setItem(FAMILY_CODE_KEY, nextCode);
+      this.el.syncModal.classList.add('hidden');
+      this.state.updatedAt = 0;
+      await this.pullFromCloud(true);
+    });
+
     // 소리 토글
     this.el.soundToggle.addEventListener('click', () => {
       this.state.soundEnabled = !this.state.soundEnabled;
@@ -175,7 +342,10 @@ class PraiseApp {
     this.el.undoStickerBtn.addEventListener('click', () => {
       const child = this.getActiveChild();
       if (child.stickers.length === 0 || this.isAnimating) return;
-      child.stickers.pop();
+      const removed = child.stickers.pop();
+      if (removed && removed.date && child.dailyCounts && child.dailyCounts[removed.date] > 0) {
+        child.dailyCounts[removed.date] -= 1;
+      }
       this.saveState();
       this.render();
     });
@@ -195,6 +365,12 @@ class PraiseApp {
     // 아이 추가 / 수정 모달
     this.el.addChildBtn.addEventListener('click', () => this.openChildModal(null));
     this.el.editChildBtn.addEventListener('click', () => this.openChildModal(this.getActiveChild()));
+    this.el.openDexBtn.addEventListener('click', () => this.openDexModal());
+    this.el.resetDexBtn.addEventListener('click', () => this.resetActiveChildDex());
+    this.el.closeDexModal.addEventListener('click', () => this.el.dexModal.classList.add('hidden'));
+    this.el.dexModal.addEventListener('click', (e) => {
+      if (e.target === this.el.dexModal) this.el.dexModal.classList.add('hidden');
+    });
     this.el.closeChildModal.addEventListener('click', () => this.closeChildModal());
     this.el.cancelChildModal.addEventListener('click', () => this.closeChildModal());
     this.el.childModal.addEventListener('click', (e) => {
@@ -210,11 +386,10 @@ class PraiseApp {
       this.deleteActiveChild();
     });
 
-    // 축하 모달 버튼
+    // 축하 모달 버튼 (다른 랜덤 축하 애니메이션 실행!)
     this.el.replayFireworksBtn.addEventListener('click', () => {
       const child = this.getActiveChild();
-      this.sound.playFanfare();
-      this.fx.launchCelebration(child.gender);
+      this.playRandomCelebrationShow(child);
     });
 
     this.el.claimRewardBtn.addEventListener('click', () => {
@@ -291,6 +466,11 @@ class PraiseApp {
     this.el.childTrophyCount.textContent = `🏆 ${child.completedWeeks.length}회 달성`;
     this.el.childGift.textContent = child.gift;
     this.el.undoStickerBtn.disabled = child.stickers.length === 0;
+
+    const stickerSet = STICKER_SETS[child.gender] || STICKER_SETS.boy;
+    const validIds = new Set(stickerSet.map((s) => s.id));
+    const collectedCount = (child.collectedIds || []).filter((id) => validIds.has(id)).length;
+    this.el.dexProgressBadge.textContent = `${collectedCount}/${stickerSet.length}`;
   }
 
   renderProgress(child) {
@@ -333,19 +513,19 @@ class PraiseApp {
       const dayLabel = isDay7 ? '7일차 🎁' : `${i + 1}일차`;
 
       let circleContent = '';
+      let dateText = isDay7 ? '선물의 날!' : '';
       if (placed) {
-        const stickerDef = stickerSet.find((s) => s.id === placed.stickerId) || stickerSet[i];
+        const stickerDef = stickerSet.find((s) => s.id === placed.stickerId) || stickerSet[i % stickerSet.length];
         circleContent = `
           <div class="sticker-visual" title="${this.escapeHtml(stickerDef.name)}">
             ${stickerDef.svg}
           </div>
         `;
+        dateText = `<span class="slot-sticker-name">${this.escapeHtml(stickerDef.name)}</span>${this.formatShortDate(placed.date)}`;
       } else {
         const icon = isDay7 ? '🎁' : isNext ? '✨' : '☆';
         circleContent = `<span class="slot-placeholder">${icon}</span>`;
       }
-
-      const dateText = placed ? this.formatShortDate(placed.date) : isDay7 ? '선물의 날!' : '';
 
       slot.innerHTML = `
         <span class="slot-day-badge">${dayLabel}</span>
@@ -365,7 +545,8 @@ class PraiseApp {
   renderActionState() {
     const child = this.getActiveChild();
     const count = child.stickers.length;
-    const stampedToday = this.hasStampedToday(child);
+    const todayCount = this.getTodayStampCount(child);
+    const remainToday = Math.max(0, DAILY_MAX_STICKERS - todayCount);
 
     if (count >= 7) {
       this.el.stampBtn.disabled = false;
@@ -375,12 +556,12 @@ class PraiseApp {
       return;
     }
 
-    if (!this.state.parentMode && stampedToday) {
+    if (!this.state.parentMode && remainToday === 0) {
       this.el.stampBtn.disabled = true;
       this.el.stampBtnIcon.textContent = '✅';
       this.el.stampBtnText.textContent = '오늘의 칭찬 스티커 완료!';
       this.el.todayHint.textContent =
-        '오늘 스티커를 이미 붙였어요! 내일 또 만나요 😊 (바로 테스트하려면 오른쪽 위 "제한 해제"를 켜세요)';
+        '오늘의 칭찬 스티커를 이미 붙였어요! 내일 또 만나요 😊 (더 붙이려면 오른쪽 위 "제한 해제"를 켜세요)';
       return;
     }
 
@@ -388,14 +569,14 @@ class PraiseApp {
     this.el.stampBtnIcon.textContent = child.gender === 'boy' ? '🏎️' : '💖';
     if (child.gender === 'girl') {
       this.el.stampBtnText.textContent =
-        count === 6 ? '마지막 프린세스 하츄핑 캐치! 👑' : `캐치! ${count + 1}일차 티니핑 스티커 붙이기!`;
+        count === 6 ? '마지막 프린세스 티니핑 캐치! 👑' : `캐치! ${count + 1}일차 티니핑 스티커 붙이기!`;
     } else {
       this.el.stampBtnText.textContent =
-        count === 6 ? '마지막 황금 슈퍼카 골인! 🏁' : `부릉부릉! ${count + 1}일차 자동차 스티커 붙이기!`;
+        count === 6 ? '마지막 7일차 자동차 골인! 🏁' : `부릉부릉! ${count + 1}일차 자동차 스티커 붙이기!`;
     }
     this.el.todayHint.textContent = this.state.parentMode
-      ? '제한 해제 모드예요! 원하는 만큼 바로 붙여볼 수 있어요.'
-      : '하루에 한 번, 오늘의 멋진 칭찬 스티커를 붙여주세요.';
+      ? '제한 해제 모드예요! 하루 제한 없이 바로 붙여볼 수 있어요.'
+      : '하루에 1장, 오늘의 멋진 칭찬 스티커를 붙여주세요!';
   }
 
   renderHistory(child) {
@@ -446,14 +627,73 @@ class PraiseApp {
     }
   }
 
+  // 100종 중 랜덤 스티커 추첨 (이번 주 중복 방지 + 아직 못 모은 스티커 우선!)
+  pickRandomSticker(child) {
+    const stickerSet = STICKER_SETS[child.gender] || STICKER_SETS.boy;
+    const currentWeekIds = new Set(child.stickers.map((s) => s.stickerId));
+    const collectedSet = new Set(child.collectedIds || []);
+
+    // 1순위: 이번 주에 안 나왔고, 도감에도 아직 없는 완전히 새로운 스티커
+    let pool = stickerSet.filter((s) => !currentWeekIds.has(s.id) && !collectedSet.has(s.id));
+    // 2순위: 도감 100종을 다 모았다면 이번 주에 안 나온 스티커 중 랜덤
+    if (pool.length === 0) {
+      pool = stickerSet.filter((s) => !currentWeekIds.has(s.id));
+    }
+    if (pool.length === 0) pool = stickerSet;
+
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  openDexModal() {
+    const child = this.getActiveChild();
+    const stickerSet = STICKER_SETS[child.gender] || STICKER_SETS.boy;
+    const collectedSet = new Set(child.collectedIds || []);
+    const collectedCount = stickerSet.filter((s) => collectedSet.has(s.id)).length;
+    const themeLabel = child.gender === 'boy' ? '자동차' : '티니핑';
+
+    this.el.dexModalTitle.textContent = `📖 ${child.name}의 ${themeLabel} 도감`;
+    this.el.dexModalSubtitle.textContent = `총 ${stickerSet.length}종 중 ${collectedCount}종을 모았어요!`;
+    this.el.resetDexBtn.disabled = collectedCount === 0;
+
+    this.el.dexGrid.innerHTML = stickerSet
+      .map((s, idx) => {
+        const unlocked = collectedSet.has(s.id);
+        return `
+          <div class="dex-item ${unlocked ? '' : 'is-locked'}">
+            <div class="dex-item-icon">${unlocked ? s.svg : '?'}</div>
+            <span class="dex-item-name">${unlocked ? this.escapeHtml(s.name) : '???'}</span>
+            <span class="dex-item-num">No.${String(idx + 1).padStart(3, '0')}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.el.dexModal.classList.remove('hidden');
+  }
+
+  resetActiveChildDex() {
+    const child = this.getActiveChild();
+    const stickerSet = STICKER_SETS[child.gender] || STICKER_SETS.boy;
+    const validIds = new Set(stickerSet.map((s) => s.id));
+    const collectedCount = (child.collectedIds || []).filter((id) => validIds.has(id)).length;
+    if (collectedCount === 0) return;
+
+    if (!confirm(`"${child.name}"의 스티커 도감 기록(${collectedCount}종)을 초기화할까요?`)) {
+      return;
+    }
+    child.collectedIds = [];
+    this.saveState();
+    this.renderChildBanner(child);
+    this.openDexModal();
+  }
+
   // 화려한 스티커 날아가기 & 착지 애니메이션
   async handleStampSticker() {
     const child = this.getActiveChild();
     if (!this.canStamp(child)) return;
 
     const dayIndex = child.stickers.length;
-    const stickerSet = STICKER_SETS[child.gender] || STICKER_SETS.boy;
-    const stickerDef = stickerSet[dayIndex];
+    const stickerDef = this.pickRandomSticker(child);
     const note = this.el.praiseNoteInput.value.trim();
 
     this.isAnimating = true;
@@ -467,12 +707,20 @@ class PraiseApp {
     }
 
     // 데이터 저장
+    const today = this.getTodayStr();
     child.stickers.push({
       dayIndex,
       stickerId: stickerDef.id,
-      date: this.getTodayStr(),
-      note: note || `${stickerDef.name} 칭찬 스티커!`
+      date: today,
+      note: note || `${stickerDef.name} 스티커 획득!`
     });
+    if (!child.dailyCounts || typeof child.dailyCounts !== 'object') child.dailyCounts = {};
+    child.dailyCounts[today] = (child.dailyCounts[today] || 0) + 1;
+
+    if (!Array.isArray(child.collectedIds)) child.collectedIds = [];
+    if (!child.collectedIds.includes(stickerDef.id)) {
+      child.collectedIds.push(stickerDef.id);
+    }
     this.el.praiseNoteInput.value = '';
     this.saveState();
 
@@ -570,6 +818,28 @@ class PraiseApp {
     });
   }
 
+  playRandomCelebrationShow(child) {
+    const list = CELEBRATION_THEMES[child.gender] || CELEBRATION_THEMES.boy;
+    const candidates = list.filter((t) => t.id !== this.lastCelebrationId);
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)] || list[0];
+    this.lastCelebrationId = chosen.id;
+
+    this.el.celebrationScene.classList.toggle('scene-girl', child.gender === 'girl');
+    this.el.sceneActor.textContent = chosen.icon;
+    // 애니메이션 클래스를 리셋해서 즉시 다시 시작되도록 강제 리플로우
+    this.el.sceneActor.className = 'scene-actor';
+    void this.el.sceneActor.offsetWidth;
+    this.el.sceneActor.classList.add(chosen.stageAnim);
+
+    this.el.sceneSparkles.textContent =
+      child.gender === 'girl' ? '💖 ✨ 🎀 ⭐ 🌸' : '🏁 ⭐ 🔥 💥 🏆';
+    this.el.celebrationBadge.textContent = chosen.badge;
+    this.el.celebrationShowName.textContent = chosen.name;
+
+    this.sound.playFanfare(child.gender);
+    this.fx.startCelebrationLoop(child.gender, chosen);
+  }
+
   openCelebrationModal(child) {
     this.el.celebrationTitle.textContent = `${child.name} 최고예요!`;
     this.el.celebrationDesc.textContent =
@@ -579,11 +849,11 @@ class PraiseApp {
     this.el.celebrationGift.textContent = child.gift;
     this.el.celebrationModal.classList.remove('hidden');
 
-    this.sound.playFanfare();
-    this.fx.launchCelebration(child.gender);
+    this.playRandomCelebrationShow(child);
   }
 
   claimWeeklyReward() {
+    this.fx.stopCelebrationLoop();
     const child = this.getActiveChild();
     child.completedWeeks.push({
       completedAt: this.getTodayStr(),
@@ -649,6 +919,8 @@ class PraiseApp {
         gender,
         gift,
         stickers: [],
+        collectedIds: [],
+        dailyCounts: {},
         completedWeeks: []
       };
       this.state.children.push(newChild);
